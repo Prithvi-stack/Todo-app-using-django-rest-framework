@@ -1,0 +1,230 @@
+{% extends "todo/base.html" %}
+
+{% block content %}
+
+<h2 class="mb-3">Tasks</h2>
+
+<!-- 🔹 ADD BUTTON -->
+<button class="btn btn-primary mb-3" onclick="toggleAddForm()">+ Add Task</button>
+
+<!-- 🔹 ADD FORM (HIDDEN INITIALLY) -->
+<div id="addForm" class="card p-3 mb-4" style="display:none;">
+    <h5>Add Task</h5>
+    <input id="title" class="form-control mb-2" placeholder="Title">
+    <input id="desc" class="form-control mb-2" placeholder="Description">
+    <input id="tags" class="form-control mb-2" placeholder="Tags (comma separated)">
+    <button onclick="createTask()" class="btn btn-success">Save</button>
+</div>
+
+<!-- 🔹 FILTERS -->
+<div class="d-flex gap-3 mb-3">
+    
+    <!-- Tag Filter -->
+    <select id="tagFilter" class="form-select w-auto" onchange="loadTasks()">
+        <option value="">All Tags</option>
+    </select>
+
+    <!-- Status Filter -->
+    <select id="statusFilter" class="form-select w-auto" onchange="loadTasks()">
+        <option value="">All</option>
+        <option value="completed">Completed</option>
+        <option value="incomplete">Incomplete</option>
+    </select>
+
+</div>
+
+<!-- 🔹 TABLE -->
+<table class="table table-striped">
+    <thead>
+        <tr>
+            <th>Title</th>
+            <th>Description</th>
+            <th>Tags</th>
+            <th>Status</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody id="taskTable"></tbody>
+</table>
+
+
+
+<script>
+const csrftoken = '{{ csrf_token }}';
+
+// Global tag storage (important fix)
+let globalTags = new Set();
+
+
+// 🔹 Toggle Add Form
+function toggleAddForm() {
+    const form = document.getElementById('addForm');
+    form.style.display = form.style.display === 'none' ? 'block' : 'none';
+}
+
+
+// 🔹 Populate Tag Dropdown (ONLY ONCE)
+function populateTagDropdown() {
+    let tagOptions = '<option value="">All Tags</option>';
+
+    globalTags.forEach(tag => {
+        tagOptions += `<option value="${tag}">${tag}</option>`;
+    });
+
+    document.getElementById('tagFilter').innerHTML = tagOptions;
+}
+
+
+// 🔹 Load Tasks
+function loadTasks() {
+
+    const selectedTag = document.getElementById('tagFilter').value;
+    const selectedStatus = document.getElementById('statusFilter').value;
+
+    let url = '/api/tasks/?';
+
+    if (selectedTag) url += `tag=${selectedTag}&`;
+    if (selectedStatus === 'completed') url += `completed=true&`;
+    if (selectedStatus === 'incomplete') url += `completed=false&`;
+
+    fetch(url, { credentials: 'same-origin' })
+    .then(res => res.json())
+    .then(data => {
+
+        let rows = '';
+
+        data.forEach(task => {
+
+            // Store tags globally (IMPORTANT FIX)
+            task.tags.forEach(t => globalTags.add(t));
+
+            rows += `
+            <tr id="row-${task.id}">
+                <td id="title-${task.id}">${task.title}</td>
+                <td id="desc-${task.id}">${task.description}</td>
+                <td id="tags-${task.id}">${task.tags.join(', ')}</td>
+                <td>
+                    <button onclick="toggleTask(${task.id})"
+                        class="btn btn-sm ${task.completed ? 'btn-success' : 'btn-secondary'}">
+                        ${task.completed ? 'Done' : 'Mark'}
+                    </button>
+                </td>
+                <td>
+                    <button onclick="editTask(${task.id})" class="btn btn-warning btn-sm">Edit</button>
+                    <button onclick="deleteTask(${task.id})" class="btn btn-danger btn-sm">Delete</button>
+                </td>
+            </tr>
+            `;
+        });
+
+        document.getElementById('taskTable').innerHTML = rows;
+
+        // Populate dropdown ONLY if empty (prevents reset bug)
+        if (document.getElementById('tagFilter').options.length <= 1) {
+            populateTagDropdown();
+        }
+
+        // Restore selected values
+        document.getElementById('tagFilter').value = selectedTag;
+        document.getElementById('statusFilter').value = selectedStatus;
+
+    });
+}
+
+
+// 🔹 Create Task
+function createTask() {
+    fetch('/api/tasks/', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrftoken
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            title: document.getElementById('title').value,
+            description: document.getElementById('desc').value,
+            tag_list: document.getElementById('tags').value
+        })
+    })
+    .then(() => {
+        document.getElementById('title').value = '';
+        document.getElementById('desc').value = '';
+        document.getElementById('tags').value = '';
+        toggleAddForm();
+        loadTasks();
+    });
+}
+
+
+// 🔹 Edit Mode (WITH TAGS)
+function editTask(id) {
+    const title = document.getElementById(`title-${id}`).innerText;
+    const desc = document.getElementById(`desc-${id}`).innerText;
+    const tags = document.getElementById(`tags-${id}`).innerText;
+
+    document.getElementById(`row-${id}`).innerHTML = `
+        <td><input id="edit-title-${id}" value="${title}" class="form-control"></td>
+        <td><input id="edit-desc-${id}" value="${desc}" class="form-control"></td>
+        <td><input id="edit-tags-${id}" value="${tags}" class="form-control"></td>
+        <td>-</td>
+        <td>
+            <button onclick="saveTask(${id})" class="btn btn-success btn-sm">Save</button>
+            <button onclick="loadTasks()" class="btn btn-secondary btn-sm">Cancel</button>
+        </td>
+    `;
+}
+
+
+// 🔹 Save Task
+function saveTask(id) {
+    fetch(`/api/tasks/${id}/`, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrftoken
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            title: document.getElementById(`edit-title-${id}`).value,
+            description: document.getElementById(`edit-desc-${id}`).value,
+            tag_list: document.getElementById(`edit-tags-${id}`).value
+        })
+    })
+    .then(() => loadTasks());
+}
+
+
+// 🔹 Delete Task
+function deleteTask(id) {
+    fetch(`/api/tasks/${id}/`, {
+        method: 'DELETE',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        credentials: 'same-origin'
+    })
+    .then(() => loadTasks());
+}
+
+
+// 🔹 Toggle Complete
+function toggleTask(id) {
+    fetch(`/api/tasks/${id}/toggle/`, {
+        method: 'PUT',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        credentials: 'same-origin'
+    })
+    .then(() => loadTasks());
+}
+
+
+// 🔹 Initial Load
+loadTasks();
+</script>
+
+
+
+{% endblock %}
